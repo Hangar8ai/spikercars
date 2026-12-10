@@ -82,3 +82,44 @@ export async function removeSubmission(type, id){
   if (data && data.error) throw new Error(data.error);
   return data;
 }
+
+// ---- Anonymous first-party pageview tracking ----
+// Fires once on load for public pages only. No cookies, no personal data —
+// just path, traffic source, device bucket, and a per-session random id.
+// Everything is wrapped so analytics can never break the page.
+(function trackPageview(){
+  try {
+    const path = (location.pathname.replace(/\/+$/, '') || '/');
+    // Don't count the dealer/admin portal itself as site traffic.
+    if (path === '/dealer' || path.endsWith('/dealer.html')) return;
+    // Skip automation / crawlers that still execute JS.
+    const ua = navigator.userAgent || '';
+    if (navigator.webdriver || /bot|crawl|spider|slurp|bingpreview|headless|lighthouse|pagespeed|gtmetrix/i.test(ua)) return;
+
+    // Anonymous session id (rotates each browser session).
+    let sid = null;
+    try {
+      sid = sessionStorage.getItem('sc_sid');
+      if (!sid){ sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); sessionStorage.setItem('sc_sid', sid); }
+    } catch(e){ sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+
+    // Source: utm_source > referring host > 'direct'.
+    let refHost = '';
+    try {
+      if (document.referrer){
+        const u = new URL(document.referrer);
+        if (u.hostname && u.hostname !== location.hostname) refHost = u.hostname.replace(/^www\./, '');
+      }
+    } catch(e){}
+    const source = ((new URLSearchParams(location.search)).get('utm_source') || refHost || 'direct').slice(0, 80);
+
+    // Device bucket.
+    const w = window.innerWidth || 0;
+    const isTablet = /iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua));
+    const isMobile = /Mobi|iPhone|iPod/i.test(ua) || (w > 0 && w < 640);
+    const device = isTablet ? 'tablet' : (isMobile ? 'mobile' : 'desktop');
+
+    // Fire and forget — never await, never surface errors.
+    sb.rpc('track_pageview', { p_path: path, p_source: source, p_ref_host: refHost || null, p_device: device, p_sid: sid }).then(()=>{}, ()=>{});
+  } catch(e){ /* analytics must never break the page */ }
+})();
